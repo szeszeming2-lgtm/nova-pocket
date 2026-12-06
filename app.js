@@ -1,4 +1,4 @@
-window.NP_VERSION='e5297691f0';
+window.NP_VERSION='97e8999a00';
 /* ---- 00-core.js ---- */
 'use strict';
 /* ===== Super One core: helpers, storage, dialogs, files, sound ===== */
@@ -7299,6 +7299,590 @@ Apps.reg({
     draw();
   },
 });
+
+/* ---- 49-bus.js ---- */
+/* ===== Bus Trip: a stop alarm that works with NO internet (GPS needs no data), saved trips, a map that keeps what you looked at, help cards ===== */
+addCSS(`
+.bmap{position:relative;border-radius:16px;overflow:hidden;background:#E8E4DC;touch-action:none;user-select:none;-webkit-user-select:none;height:300px}
+.bmap canvas{display:block;width:100%;height:100%;cursor:grab}
+.bmap .ctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}
+.bmap .ctl button{width:42px;height:42px;border-radius:12px;border:0;background:#fff;color:#14151A;box-shadow:0 2px 8px rgba(0,0,0,.22);font-size:20px;font-weight:800;padding:0}
+.bmap .ctl button[aria-pressed="true"]{background:#2F80ED;color:#fff}
+.bmap .attr{position:absolute;right:4px;bottom:3px;font-size:10px;background:rgba(255,255,255,.85);color:#333;padding:1px 5px;border-radius:5px;pointer-events:none}
+.bmap .mnote{position:absolute;left:8px;top:8px;right:58px;font-size:12.5px;font-weight:700;color:#5b5348;pointer-events:none;text-shadow:0 1px 0 rgba(255,255,255,.7)}
+.btrip .tr1{display:flex;gap:12px;align-items:center}
+.bnum{min-width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#F7971E,#FFD200);color:#2a1a00;display:grid;place-items:center;font-weight:900;font-size:19px;font-family:var(--round);padding:0 6px;flex:0 0 auto}
+.btrip .tt{flex:1;min-width:0}
+.btrip .tt b{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btrip .tt small{display:block;color:var(--muted);font-size:14px}
+.btrip .tr2{display:flex;gap:8px;margin-top:12px}
+.btrip .tr2 .btn{flex:1}
+.btrip .tr2 .btn.more{flex:0 0 48px}
+.bnote{white-space:pre-wrap;font-size:14px;color:var(--muted);margin-top:8px}
+.bintro{background:linear-gradient(135deg,#2F80ED,#56CCF2);color:#fff;border:0}
+.bintro b{font-size:18px;display:block;margin-bottom:2px}
+.busrun{position:fixed;inset:0;z-index:48;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding:calc(var(--top) + 8px) 14px calc(var(--bot) + 12px);gap:10px}
+.busrun .bhead{display:flex;align-items:center;gap:8px}
+.busrun .bhead .t{flex:1;min-width:0;font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.bstat{border-radius:20px;padding:14px 16px;color:#fff;background:linear-gradient(135deg,#2F80ED,#56CCF2);text-align:center}
+.bstat.ready{background:linear-gradient(135deg,#F7971E,#FFD200);color:#2a1a00}
+.bstat.now{background:linear-gradient(135deg,#FF416C,#FF4B2B);animation:bflash 1s infinite}
+.bstat.here{background:linear-gradient(135deg,#11998E,#38EF7D)}
+.bstat.passed{background:linear-gradient(135deg,#8E2DE2,#FF4A6A)}
+.bstat.wait{background:linear-gradient(135deg,#606c88,#3f4c6b)}
+.bstat .big{font-size:50px;font-weight:900;font-family:var(--round);line-height:1.05}
+.bstat .msg{font-size:19px;font-weight:800;margin-top:2px}
+.bstat .sub{font-size:14.5px;opacity:.95;margin-top:4px}
+.bprog{height:10px;border-radius:5px;background:rgba(255,255,255,.35);overflow:hidden;margin-top:10px}
+.bprog i{display:block;height:100%;background:#fff;border-radius:5px;transition:width .6s}
+.busrun .bmap{flex:1;min-height:150px;height:auto}
+.bbtns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.bbtns .btn{flex-direction:column;gap:2px;font-size:13px;padding:8px 4px;min-height:60px}
+.bbtns .btn b{font-size:22px;line-height:1}
+.bgps{font-size:12.5px;color:var(--muted);text-align:center}
+@keyframes bflash{50%{filter:brightness(1.3)}}
+#busbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--bot) + 12px);z-index:58;width:min(560px,calc(100% - 20px));border:0;border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:10px;color:#fff;background:linear-gradient(135deg,#2F80ED,#56CCF2);box-shadow:0 6px 20px rgba(0,0,0,.3);font-weight:750;font-size:15px;text-align:left}
+#busbar.ready{background:linear-gradient(135deg,#F7971E,#FFD200);color:#2a1a00}
+#busbar.now{background:linear-gradient(135deg,#FF416C,#FF4B2B);animation:bflash 1s infinite}
+#busbar.here{background:linear-gradient(135deg,#11998E,#38EF7D)}
+#busbar.passed{background:linear-gradient(135deg,#8E2DE2,#FF4A6A)}
+#busbar.tap{background:#14151A;color:#fff}
+#busbar .bt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.busring{position:fixed;inset:0;z-index:85;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:#fff;background:#E0182D;animation:bring .8s infinite}
+.busring .e{font-size:76px;line-height:1}
+.busring .w{font-size:42px;font-weight:900;font-family:var(--round);line-height:1.1}
+.busring .d{font-size:21px;font-weight:700;max-width:520px}
+.busring button{font-size:22px;font-weight:900;border:0;border-radius:20px;padding:18px 30px;background:#fff;color:#C0102A;min-width:250px}
+.busring button.sec2{background:rgba(255,255,255,.2);color:#fff;font-size:17px;padding:12px 20px}
+.busring.ready,.busring.time{background:#E08600;animation:none}.busring.ready button,.busring.time button{color:#8a4b00}
+.busring.here{background:#0E9F6E;animation:none}.busring.here button{color:#0a6b4b}
+.busring.passed{background:#7B2FF7;animation:none}.busring.passed button{color:#5a1cc0}
+@keyframes bring{50%{background:#FF6A1F}}
+.bdriver{position:fixed;inset:0;z-index:86;background:#fff;color:#000;display:flex;flex-direction:column;justify-content:center;padding:28px;gap:18px;border:0;text-align:left;width:100%}
+.bdriver .q{font-size:32px;font-weight:800;line-height:1.25}
+.bdriver .s{font-size:54px;font-weight:900;line-height:1.08;font-family:var(--round);word-break:break-word}
+.bdriver .k{font-size:28px;font-weight:700}
+.bdriver small{font-size:15px;color:#666}
+.buspick{position:fixed;inset:0;z-index:52;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding:calc(var(--top) + 8px) 12px calc(var(--bot) + 10px);gap:8px}
+.buspick .bhead{display:flex;align-items:center;gap:8px}.buspick .bhead b{flex:1;font-size:18px}
+.buspick .bmap{flex:1;min-height:200px;height:auto}
+.buspick .res{max-height:34vh;overflow:auto;flex:0 0 auto}
+.buspick input{flex:1;min-width:0}
+.bfun{display:flex;flex-wrap:wrap;gap:8px}
+`);
+if (typeof ICON_PATHS !== 'undefined') ICON_PATHS.bus = '<rect x="4" y="3" width="16" height="15" rx="3"/><path d="M4 11h16M8 21v-3M16 21v-3M8 6.5h8"/><path d="M7.5 14.5h.01M16.5 14.5h.01"/>';
+
+/* ---------- map pieces (OpenStreetMap). Every piece you look at with internet is kept on the phone for later. ---------- */
+const BUS_TILE = (z, x, y) => 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
+const busX = lon => (lon + 180) / 360;
+const busY = lat => { const s = Math.sin(clamp(lat, -85.05, 85.05) * Math.PI / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
+const busLon = x => x * 360 - 180;
+const busLat = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
+const BusTiles = {
+  CACHE: 'bus-tiles', MAXZ: 17, mem: new Map(), st: new Map(), q: [], active: 0, subs: new Set(), saved: null, fetched: 0,
+  ok() { return 'caches' in window && 'createImageBitmap' in window; },
+  // returns the picture if it is ready; otherwise starts loading it (from the phone first, then the internet) and returns null
+  peek(z, x, y, net = true) {
+    const k = z + '/' + x + '/' + y, m = this.mem.get(k);
+    if (m) { this.mem.delete(k); this.mem.set(k, m); return m; }
+    const s = this.st.get(k);
+    if (s === 'loading') return null;
+    if (s === 'nocache') { if (net && navigator.onLine) { this.st.set(k, 'loading'); this.q.push([z, x, y, k]); this.pump(); } return null; }
+    if (s && s.fail) { if (Date.now() - s.fail > 30000 && net && navigator.onLine) this.load(z, x, y, k, true); return null; }
+    this.load(z, x, y, k, net); return null;
+  },
+  async load(z, x, y, k, net) {
+    this.st.set(k, 'loading');
+    try { if (this.ok()) { const r = await (await caches.open(this.CACHE)).match(BUS_TILE(z, x, y)); if (r) { this.put(k, await createImageBitmap(await r.blob())); return; } } } catch (e) { }
+    if (net && navigator.onLine) { this.q.push([z, x, y, k]); this.pump(); } else this.st.set(k, 'nocache');
+  },
+  pump() {
+    while (this.q.length > 48) { const [, , , k] = this.q.shift(); this.st.delete(k); } // drop old requests when you pan fast
+    while (this.active < 4 && this.q.length) {
+      const [z, x, y, k] = this.q.pop(); this.active++;
+      (async () => {
+        try {
+          const url = BUS_TILE(z, x, y), r = await fetch(url, { mode: 'cors' }); if (!r.ok) throw new Error(String(r.status));
+          const b = await r.blob();
+          if (this.ok()) try { await (await caches.open(this.CACHE)).put(url, new Response(b, { headers: { 'Content-Type': 'image/png' } })); this.saved = (this.saved || 0) + 1; this.fetched++; } catch (e) { }
+          this.put(k, await createImageBitmap(b));
+        } catch (e) { this.st.set(k, { fail: Date.now() }); }
+        this.active--; this.pump();
+      })();
+    }
+  },
+  put(k, bm) {
+    this.st.set(k, 'ok'); this.mem.set(k, bm);
+    if (this.mem.size > 280) { const [ok, ob] = this.mem.entries().next().value; this.mem.delete(ok); this.st.delete(ok); try { ob.close(); } catch (e) { } }
+    this.subs.forEach(f => f());
+  },
+  async count() { try { this.saved = (await (await caches.open(this.CACHE)).keys()).length; } catch (e) { this.saved = 0; } return this.saved; },
+  async has(z, lat, lon) { try { const n = 2 ** z; return !!(await (await caches.open(this.CACHE)).match(BUS_TILE(z, Math.floor(busX(lon) * n), Math.floor(busY(lat) * n)))); } catch (e) { return false; } },
+};
+
+function BusMap({ onTap, follow = false, zoom = 3, height } = {}) {
+  const cv = h('canvas', { 'aria-label': 'Map. Drag to move, pinch or use + and − to zoom.' }), g = cv.getContext('2d'), note = h('div', { class: 'mnote' });
+  const V = { cx: 0.5, cy: 0.45, z: zoom, me: null, stops: [], trails: [], line: null, follow, fitPts: null };
+  let W = 0, H = 0, dirty = false, dead = false, pending = null;
+  const ask = () => { if (!dirty && !dead) { dirty = true; requestAnimationFrame(draw); } };
+  const folB = h('button', { 'aria-label': 'Follow me', title: 'Follow me', 'aria-pressed': String(follow), onclick: () => { V.follow = !V.follow || !V.me; folB.setAttribute('aria-pressed', String(V.follow)); if (V.follow) refit(); else if (V.me) api.center(V.me.lat, V.me.lon, Math.max(V.z, 15)); ask(); } }, '◎');
+  const wrap = h('div', { class: 'bmap', style: height ? { height } : null }, cv, note,
+    h('div', { class: 'ctl' }, h('button', { 'aria-label': 'Zoom in', onclick: () => zoomAt(V.z + 1, W / 2, H / 2) }, '+'), h('button', { 'aria-label': 'Zoom out', onclick: () => zoomAt(V.z - 1, W / 2, H / 2) }, '−'), folB),
+    h('div', { class: 'attr' }, '© OpenStreetMap'));
+  BusTiles.subs.add(ask);
+  const ro = new ResizeObserver(ask); ro.observe(wrap);
+  function zoomAt(z2, px, py, cx0 = V.cx, cy0 = V.cy, z0 = V.z) {
+    z2 = clamp(z2, 2, 19); const S0 = 256 * 2 ** z0, S1 = 256 * 2 ** z2, nx = cx0 + (px - W / 2) / S0, ny = cy0 + (py - H / 2) / S0;
+    V.cx = nx - (px - W / 2) / S1; V.cy = clamp(ny - (py - H / 2) / S1, 0, 1); V.z = z2; ask();
+  }
+  function fitNow(pts, maxZ) {
+    pts = pts.filter(p => p && p.lat != null); if (!pts.length) return;
+    const xs = pts.map(p => busX(p.lon)), ys = pts.map(p => busY(p.lat)), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    V.cx = (x0 + x1) / 2; V.cy = (y0 + y1) / 2;
+    const dx = Math.max(x1 - x0, 1e-9), dy = Math.max(y1 - y0, 1e-9), z = Math.log2(Math.min((W - 70) / (dx * 256), (H - 70) / (dy * 256)));
+    V.z = clamp(pts.length === 1 ? maxZ : Math.floor(z * 4) / 4, 3, maxZ);
+  }
+  function refit() { if (V.me) fitNow([V.me, ...V.stops.filter(s => s.main)], 17); }
+  function draw() {
+    dirty = false; if (dead) return;
+    const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2); W = r.width; H = r.height;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    if (pending) { const [p, m] = pending; pending = null; fitNow(p, m); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#E8E4DC'; g.fillRect(0, 0, W, H);
+    const zt = clamp(Math.round(V.z), 2, BusTiles.MAXZ), n = 2 ** zt, S = 256 * 2 ** V.z, ts = S / n, ox = W / 2 - V.cx * S, oy = H / 2 - V.cy * S;
+    const x0 = Math.floor(-ox / ts), x1 = Math.floor((W - ox) / ts), y0 = Math.max(0, Math.floor(-oy / ts)), y1 = Math.min(n - 1, Math.floor((H - oy) / ts));
+    let have = 0, want = 0;
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const xm = ((tx % n) + n) % n, dx = ox + tx * ts, dy = oy + ty * ts; want++;
+      const bm = BusTiles.peek(zt, xm, ty);
+      if (bm) { g.drawImage(bm, dx, dy, ts + 0.6, ts + 0.6); have++; continue; }
+      let done = false; // no picture yet: stretch a bigger saved piece if there is one
+      for (let k = 1; k <= 6 && zt - k >= 0 && !done; k++) { const pb = BusTiles.peek(zt - k, xm >> k, ty >> k, false); if (pb) { const sub = 256 / 2 ** k; g.drawImage(pb, (xm - ((xm >> k) << k)) * sub, (ty - ((ty >> k) << k)) * sub, sub, sub, dx, dy, ts + 0.6, ts + 0.6); done = true; have += 0.5; } }
+      if (!done) { g.strokeStyle = 'rgba(120,110,95,.16)'; g.lineWidth = 1; g.strokeRect(dx + 0.5, dy + 0.5, ts, ts); }
+    }
+    const P = (la, lo) => [(busX(lo) - V.cx) * S + W / 2, (busY(la) - V.cy) * S + H / 2];
+    g.lineJoin = g.lineCap = 'round';
+    for (const t of V.trails) if (t.pts && t.pts.length > 1) {
+      g.beginPath(); t.pts.forEach((p, i) => { const [x, y] = P(p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.setLineDash(t.dash || []); g.lineWidth = (t.w || 5) + 3; g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke(); g.lineWidth = t.w || 5; g.strokeStyle = t.color || 'rgba(79,70,229,.8)'; g.stroke(); g.setLineDash([]);
+    }
+    if (V.me && V.line) { const [a, b] = P(V.me.lat, V.me.lon), [c, d] = P(V.line.lat, V.line.lon); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.setLineDash([8, 8]); g.lineWidth = 3; g.strokeStyle = 'rgba(224,24,45,.75)'; g.stroke(); g.setLineDash([]); }
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const s of V.stops) {
+      const [x, y] = P(s.lat, s.lon); if (x < -60 || x > W + 60 || y < -60 || y > H + 60) continue;
+      g.beginPath(); g.arc(x, y - 18, 16, 0, 6.2832); g.fillStyle = s.color || '#E0182D'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
+      g.beginPath(); g.moveTo(x - 6, y - 5); g.lineTo(x + 6, y - 5); g.lineTo(x, y + 2); g.closePath(); g.fillStyle = s.color || '#E0182D'; g.fill();
+      g.font = '17px system-ui'; g.fillText(s.emoji || '🚏', x, y - 17);
+      if (s.label) { g.font = '700 13px system-ui'; const tw = g.measureText(s.label).width + 12; g.fillStyle = 'rgba(255,255,255,.93)'; g.beginPath(); g.roundRect ? g.roundRect(x - tw / 2, y + 6, tw, 20, 6) : g.rect(x - tw / 2, y + 6, tw, 20); g.fill(); g.fillStyle = '#14151A'; g.fillText(s.label, x, y + 16.5); }
+    }
+    if (V.me) {
+      const [x, y] = P(V.me.lat, V.me.lon), mpp = 40075016.686 * Math.cos(V.me.lat * Math.PI / 180) / S, ar = (V.me.acc || 0) / mpp;
+      if (ar > 10) { g.beginPath(); g.arc(x, y, Math.min(ar, 2000), 0, 6.2832); g.fillStyle = 'rgba(47,128,237,.14)'; g.fill(); g.lineWidth = 1; g.strokeStyle = 'rgba(47,128,237,.4)'; g.stroke(); }
+      g.beginPath(); g.arc(x, y, 9, 0, 6.2832); g.fillStyle = '#2F80ED'; g.fill(); g.lineWidth = 3.5; g.strokeStyle = '#fff'; g.stroke();
+    }
+    note.textContent = want && !have ? (navigator.onLine ? 'Loading map…' : 'No saved map here — your dot and your stop still show') : '';
+    wrap.dataset.have = String(Math.round(have)); wrap.dataset.want = String(want);
+  }
+  // dragging, pinching, wheel
+  const ptr = new Map(); let drag = null;
+  const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', e => {
+    try { cv.setPointerCapture(e.pointerId); } catch (er) { } ptr.set(e.pointerId, pos(e));
+    if (ptr.size === 1) { const [x, y] = pos(e); drag = { x, y, cx: V.cx, cy: V.cy, moved: 0 }; }
+    else if (ptr.size === 2) { const [a, b] = [...ptr.values()]; drag = { pinch: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: V.z, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cx: V.cx, cy: V.cy }; }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!ptr.has(e.pointerId) || !drag) return; ptr.set(e.pointerId, pos(e));
+    if (drag.pinch) { if (ptr.size < 2) return; const [a, b] = [...ptr.values()]; zoomAt(drag.z + Math.log2(Math.hypot(a[0] - b[0], a[1] - b[1]) / drag.pinch), drag.mid[0], drag.mid[1], drag.cx, drag.cy, drag.z); return; }
+    const [x, y] = pos(e), S = 256 * 2 ** V.z, dx = x - drag.x, dy = y - drag.y; drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
+    if (drag.moved > 6) { V.cx = drag.cx - dx / S; V.cy = clamp(drag.cy - dy / S, 0, 1); if (V.follow) { V.follow = false; folB.setAttribute('aria-pressed', 'false'); } ask(); }
+  });
+  const up = e => {
+    if (!ptr.has(e.pointerId)) return; ptr.delete(e.pointerId);
+    if (drag && !drag.pinch && drag.moved <= 6 && !ptr.size && onTap) { const [x, y] = pos(e), S = 256 * 2 ** V.z; onTap(busLat(V.cy + (y - H / 2) / S), busLon(V.cx + (x - W / 2) / S)); }
+    if (!ptr.size || (drag && drag.pinch)) drag = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', e => { ptr.delete(e.pointerId); drag = null; });
+  cv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = pos(e); zoomAt(V.z - e.deltaY * 0.0025, x, y); }, { passive: false });
+  const api = {
+    el: wrap, V,
+    center(lat, lon, z) { V.cx = busX(lon); V.cy = busY(lat); if (z != null) V.z = z; ask(); },
+    fit(pts, maxZ = 16) { if (W) fitNow(pts, maxZ); else pending = [pts, maxZ]; ask(); },
+    set(o) { Object.assign(V, o); if ('follow' in o) folB.setAttribute('aria-pressed', String(!!V.follow)); if (V.follow && V.me) refit(); ask(); },
+    get view() { return { lat: busLat(V.cy), lon: busLon(V.cx), z: V.z }; },
+    redraw: ask,
+    destroy() { dead = true; BusTiles.subs.delete(ask); ro.disconnect(); },
+  };
+  ask(); return api;
+}
+
+/* ---------- the trip engine: runs while Super One is open, on any screen (even inside a game) ---------- */
+const Bus = {
+  NOW_M: 250, HERE_M: 70,
+  run: null, pos: null, err: '', watch: null, lookers: 0, lock: null, ringT: null, ringKind: '', tickT: null, subs: new Set(), lastSave: 0,
+  trips() { return Prefs.get('busTrips', []); },
+  setTrips(l) { Prefs.set('busTrips', l); this.emit(); },
+  upd(id, f) { const l = this.trips(), t = l.find(x => x.id === id); if (t) { f(t); this.setTrips(l); } return t; },
+  emit() { this.subs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); this.paintBar(); if (this.ringKind) this.paintRing(); },
+  look(n) { this.lookers = Math.max(0, this.lookers + n); if (this.lookers || this.run) this.watchOn(); else this.watchOff(); },
+  watchOn() {
+    if (this.watch != null) return;
+    if (!navigator.geolocation) { this.err = 'none'; return; }
+    this.watch = navigator.geolocation.watchPosition(p => this.onPos({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 50, speed: p.coords.speed, t: Date.now() }),
+      e => { this.err = e.code === 1 ? 'denied' : 'wait'; this.emit(); }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
+  },
+  watchOff() { if (this.watch != null) try { navigator.geolocation.clearWatch(this.watch); } catch (e) { } this.watch = null; },
+  dist(t) { return this.pos && t && t.stop ? haversine(this.pos.lat, this.pos.lon, t.stop.lat, t.stop.lon) * 1000 : null; },
+  mins(s) { return s < 90 ? '1 min' : Math.round(s / 60) + ' min'; },
+
+  start(t) {
+    if (!t || !t.stop) return;
+    if (this.run) this.end(false);
+    Sfx.ctx();
+    const fresh = this.pos && Date.now() - this.pos.t < 120000;
+    let atT = null; if (t.at) { const [hh, mm] = t.at.split(':').map(Number), d = new Date(); d.setHours(hh, mm, 0, 0); if (d.getTime() < Date.now() - 5 * 60000) d.setDate(d.getDate() + 1); atT = d.getTime(); }
+    this.run = { id: t.id, name: t.name, bus: t.bus || '', on: t.on || '', stop: Object.assign({}, t.stop), warn: t.warn || 700, atT, atRung: false, started: Date.now(), start: fresh ? { lat: this.pos.lat, lon: this.pos.lon } : null, d: null, d0: null, min: null, acc: null, eta: null, stage: 0, trail: [], moved: 0, ref: t.trail || null, needTap: false };
+    this.saveRun(true); this.watchOn(); this.wakeOn(); this.tickOn();
+    if (fresh) this.onPos(this.pos);
+    this.show(); this.emit();
+    Speak.say('Trip started. I will warn you before ' + t.stop.name + '.');
+  },
+  onPos(p) {
+    this.pos = p; this.err = '';
+    const r = this.run; if (!r) { this.emit(); return; }
+    const d = haversine(p.lat, p.lon, r.stop.lat, r.stop.lon) * 1000;
+    if (!r.start && p.acc < 200) r.start = { lat: p.lat, lon: p.lon };
+    r.d0 = Math.max(r.d0 || 0, d); r.d = d; r.acc = p.acc; r.min = r.min == null ? d : Math.min(r.min, d); r.fixAt = p.t;
+    if (p.acc < 120) { // keep the path you rode (skips jumpy, unsure fixes)
+      const last = r.trail[r.trail.length - 1], pt = [+p.lat.toFixed(5), +p.lon.toFixed(5), p.t];
+      if (!last) r.trail.push(pt); else { const m = haversine(last[0], last[1], p.lat, p.lon) * 1000; if (m > 25) { r.moved += m; r.trail.push(pt); if (r.trail.length > 3000) r.trail = r.trail.filter((_, i, a) => i % 2 === 0 || i === a.length - 1); } }
+    }
+    const secs = r.trail.length > 1 ? (p.t - r.trail[0][2]) / 1000 : 0;
+    const v = secs > 60 && r.moved > 150 ? r.moved / secs : (p.speed > 1.5 ? p.speed : 5.5); // average bus speed so far (stops included)
+    r.eta = d / clamp(v, 2, 25);
+    const dEff = Math.max(0, d - Math.min(p.acc, 120) * 0.5); let st = r.stage;
+    if (st < 3) {
+      if (d <= this.HERE_M + Math.min(p.acc, 40)) st = 3;
+      else if (dEff <= Math.min(this.NOW_M, r.warn * 0.6)) st = Math.max(st, 2);
+      else if (dEff <= r.warn) st = Math.max(st, 1);
+    }
+    if ((st === 1 || st === 2) && r.min < 350 && d > r.min + Math.max(150, Math.min(p.acc, 300))) st = 4; // went past it
+    if (st === 4 && d <= this.HERE_M + 30) st = 3;
+    if (st !== r.stage) this.stageTo(st); else { this.saveRun(); this.emit(); }
+  },
+  stageTo(st) {
+    const r = this.run; r.stage = st; this.saveRun(true);
+    const name = r.stop.name;
+    if (st === 1) { this.ring('ready', 3); Speak.say('Get ready. ' + name + ' is coming up in about ' + this.mins(r.eta || 120) + '.'); }
+    else if (st === 2) { this.ring('now'); Speak.say('Press the stop button now. ' + name + ' is next.'); }
+    else if (st === 3) { this.ring('here', 2); Speak.say('You are at ' + name + '.'); }
+    else if (st === 4) { this.ring('passed', 4); Speak.say('It looks like you passed ' + name + '. Get off at the next stop and walk back.'); }
+    this.emit();
+  },
+  tickOn() {
+    clearInterval(this.tickT);
+    this.tickT = setInterval(() => {
+      const r = this.run; if (!r) return clearInterval(this.tickT);
+      if (r.atT && !r.atRung && Date.now() >= r.atT && r.stage < 1) { r.atRung = true; this.saveRun(true); this.ring('time', 4); Speak.say('It is ' + fmtTime(new Date()) + '. Your stop, ' + r.stop.name + ', should be close. Look out the window.'); }
+      this.emit();
+    }, 5000);
+  },
+  end(keep = true) {
+    const r = this.run; if (!r) return;
+    this.quiet(); this.hideRing(); this.run = null; Prefs.set('busRun', null); clearInterval(this.tickT);
+    if (keep) this.upd(r.id, t => {
+      if (r.start) t.start = r.start;
+      if (r.trail.length > 4) { let tr = r.trail.map(p => [p[0], p[1]]); while (tr.length > 800) tr = tr.filter((_, i, a) => i % 2 === 0 || i === a.length - 1); t.trail = tr; t.last = { at: r.started, mins: Math.round((Date.now() - r.started) / 60000), km: +(r.moved / 1000).toFixed(1) }; }
+    });
+    this.wakeOff(); if (!this.lookers) this.watchOff(); this.hide(); this.emit();
+  },
+  saveRun(force) { const r = this.run; if (!r || (!force && Date.now() - this.lastSave < 10000)) return; this.lastSave = Date.now(); Prefs.set('busRun', Object.assign({}, r, { trail: r.trail.slice(-1500) })); },
+  // the page was closed or reloaded in the middle of a trip: carry on
+  resume() {
+    const r = Prefs.get('busRun', null);
+    if (!r || !r.stop) return;
+    if (Date.now() - r.started > 10 * 3600e3) { Prefs.set('busRun', null); return; }
+    this.run = Object.assign(r, { needTap: true, trail: r.trail || [] }); this.watchOn(); this.wakeOn(); this.tickOn(); this.paintBar();
+  },
+  wakeOn() {
+    const req = () => { try { if (navigator.wakeLock && this.run && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then(l => { this.lock = l; }).catch(() => { }); } catch (e) { } };
+    req();
+    if (!this._vis) { this._vis = () => { if (document.visibilityState === 'visible' && this.run) { req(); this.emit(); } }; document.addEventListener('visibilitychange', this._vis); }
+  },
+  wakeOff() { try { if (this.lock) this.lock.release(); } catch (e) { } this.lock = null; },
+
+  /* ---- sound + full-screen alarm ---- */
+  ring(kind, times = Infinity) {
+    this.quiet(); this.ringKind = kind;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { } // rings even with the silent switch on (iPhone)
+    const loud = kind === 'now' || kind === 'passed', notes = kind === 'here' ? [784, 988, 1175, 1568] : kind === 'ready' || kind === 'time' ? [660, 880, 660, 880] : [988, 1319, 988, 1319, 988, 1319];
+    let n = 0; const burst = () => { if (n++ >= times) { clearInterval(this.ringT); this.ringT = null; return; } notes.forEach((f, i) => Sfx.tone(f, 0.17, { type: loud ? 'square' : 'triangle', vol: loud ? 0.3 : 0.24, when: i * 0.2 })); };
+    burst(); this.ringT = setInterval(burst, 2400); this.paintRing();
+  },
+  quiet() { if (this.ringT) clearInterval(this.ringT); this.ringT = null; try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (e) { } },
+  hideRing() { this.ringKind = ''; const el = $('.busring'); if (el) el.remove(); },
+  ack() { this.quiet(); this.hideRing(); this.emit(); },
+  paintRing() {
+    const r = this.run, k = this.ringKind; if (!k) return;
+    let el = $('.busring'); if (!el) { el = h('div', { class: 'busring', role: 'alertdialog', 'aria-live': 'assertive' }); document.body.append(el); }
+    const name = r ? r.stop.name : '', far = r && r.d != null ? fmtKm(r.d / 1000) : '';
+    const T = {
+      ready: ['🔔', 'Get ready!', name + ' is coming up' + (r && r.eta ? ' in about ' + this.mins(r.eta) : '') + (far ? ' · ' + far : '') + '. Stay close to the door side.', [['OK 👍', () => this.ack()]]],
+      time: ['⏰', 'It’s ' + fmtTime(new Date()), 'Your stop (' + name + ') should be close. Look out the window!', [['OK 👍', () => this.ack()]]],
+      now: ['🛑', 'Press the stop button!', name + ' is next' + (far ? ' · ' + far : '') + '.', [['I pressed it ✓', () => this.ack()]]],
+      here: ['🎉', 'You’re here!', 'This is ' + name + '. Get off now — have a great day!', [['Done — end the trip', () => this.end()], ['Keep the trip on', () => this.ack(), 'sec2']]],
+      passed: ['↩️', 'You passed your stop', 'No problem! Get off at the next stop, then walk back about ' + (far || 'a little') + (r && this.pos ? ', ' + GoHome.compass(GoHome.bearing(this.pos.lat, this.pos.lon, r.stop.lat, r.stop.lon)) : '') + '. The trip map shows the way.', [['OK, show me the map', () => { this.ack(); this.show(); }]]],
+    }[k] || ['🔔', '', '', [['OK', () => this.ack()]]];
+    if (el.dataset.kind === k) { $('.w', el).textContent = T[1]; $('.d', el).textContent = T[2]; return; } // same alarm: only the words change, the buttons stay put
+    el.dataset.kind = k; el.className = 'busring ' + k; el.innerHTML = '';
+    el.append(h('div', { class: 'e' }, T[0]), h('div', { class: 'w' }, T[1]), h('div', { class: 'd' }, T[2]), ...T[3].map(([l, f, c]) => h('button', { class: c || '', onclick: f }, l)));
+  },
+  testSound() { Sfx.ctx(); this.ring('ready', 2); Speak.say('This is how your bus alarm sounds. Turn the volume up.'); Prefs.set('busTested', Date.now()); setTimeout(() => { if (this.ringKind === 'ready') this.ack(); }, 5000); this.emit(); },
+
+  /* ---- the small bar you see on other screens while a trip is on ---- */
+  paintBar() {
+    let b = $('#busbar'); const r = this.run;
+    if (!r || $('.busrun')) { if (b) b.remove(); return; }
+    if (!b) { b = h('button', { id: 'busbar', onclick: () => { Sfx.ctx(); if (this.run) this.run.needTap = false; this.show(); } }); document.body.append(b); }
+    const mini = $('#mini'); b.style.bottom = mini && !mini.hidden ? 'calc(var(--bot) + 84px)' : '';
+    b.className = r.needTap ? 'tap' : (['', 'ready', 'now', 'here', 'passed'][r.stage] || '');
+    b.innerHTML = ''; b.append(h('span', { style: { fontSize: '22px' } }, '🚌'), h('span', { class: 'bt' }, this.line()), h('b', null, '›'));
+  },
+  line() {
+    const r = this.run; if (r.needTap) return 'Trip still on — tap to turn the alarm sound back on';
+    if (r.d == null) return 'Trip on · finding GPS…';
+    return [fmtKm(r.d / 1000) + ' to ' + r.stop.name + (r.eta ? ' · ~' + this.mins(r.eta) : ''), 'Get ready! ' + r.stop.name + ' soon · ' + fmtKm(r.d / 1000), 'Press the stop button! · ' + r.stop.name, 'You’re at ' + r.stop.name + ' 🎉', 'You passed ' + r.stop.name + ' · ' + fmtKm(r.d / 1000) + ' back'][r.stage];
+  },
+
+  /* ---- the big trip screen ---- */
+  show() {
+    if (!this.run) return; let ov = $('.busrun'); if (ov) return; Sfx.ctx();
+    const r0 = this.run, stat = h('div', { class: 'bstat', 'aria-live': 'polite' }), gps = h('div', { class: 'bgps' });
+    const map = BusMap({ follow: true, zoom: 14 });
+    ov = h('div', { class: 'busrun', role: 'dialog', 'aria-label': 'Bus trip' },
+      h('div', { class: 'bhead' }, h('button', { class: 'btn sm bad', onclick: async () => { if (await UI.ask('End this trip?', { ok: 'End trip', danger: true })) this.end(); } }, '✕ End'), h('div', { class: 't' }, (r0.bus ? '🚌 ' + r0.bus + ' · ' : '🚏 ') + r0.stop.name), h('button', { class: 'btn sm', onclick: () => this.hide() }, 'Hide ⌄')),
+      stat, map.el,
+      h('div', { class: 'bbtns' },
+        h('button', { class: 'btn', onclick: () => this.driver(this.run) }, h('b', null, '🗣️'), 'Ask driver'),
+        h('button', { class: 'btn', onclick: () => { this.hide(); Shell.go(Apps.byId.games ? 'games' : ''); } }, h('b', null, '🎮'), 'Play games'),
+        h('button', { class: 'btn', onclick: () => this.testSound() }, h('b', null, '🔊'), 'Test sound')),
+      gps);
+    document.body.append(ov); this.paintBar();
+    let fitted = false;
+    const paint = () => {
+      const r = this.run; if (!r) return;
+      const p = this.pos, stale = !p || Date.now() - p.t > 90000;
+      stat.innerHTML = ''; let cls = ['', 'ready', 'now', 'here', 'passed'][r.stage];
+      if (r.d == null) {
+        cls = 'wait';
+        stat.append(h('div', { class: 'big' }, this.err === 'denied' ? '📍' : '📡'), h('div', { class: 'msg' }, this.err === 'denied' ? 'Location is off for Super One' : 'Finding your GPS…'),
+          h('div', { class: 'sub' }, this.err === 'denied' ? 'iPhone: Settings → Privacy & Security → Location Services → Safari Websites → While Using. Then come back.' : 'Sit by a window. With no data the first GPS fix can take a minute.'));
+      } else {
+        const far = fmtKm(r.d / 1000), eta = r.eta ? '≈ ' + this.mins(r.eta) : '';
+        const msg = ['to ' + r.stop.name, 'Get ready — ' + r.stop.name + ' is coming', 'Press the stop button now!', 'You’re at ' + r.stop.name + ' 🎉', 'You passed ' + r.stop.name][r.stage];
+        const sub = [eta + ' · I’ll warn you ' + fmtKm(r.warn / 1000) + ' before', eta + ' · stay near the door side', 'It’s the next stop', 'Get off here', 'Get off at the next stop and walk back ' + (p ? GoHome.compass(GoHome.bearing(p.lat, p.lon, r.stop.lat, r.stop.lon)) : '')][r.stage];
+        stat.append(h('div', { class: 'big' }, far), h('div', { class: 'msg' }, msg), h('div', { class: 'sub' }, sub), h('div', { class: 'bprog' }, h('i', { style: { width: clamp(r.d0 ? 100 * (1 - r.d / r.d0) : 0, 2, 100) + '%' } })));
+      }
+      stat.className = 'bstat ' + cls;
+      gps.textContent = (p ? '📡 GPS ±' + Math.round(p.acc) + ' m · ' + (stale ? 'last fix ' + fmtAgo(p.t) + ' — sit near a window' : 'live') : '📡 Waiting for GPS') + (navigator.onLine ? '' : ' · no internet needed ✓');
+      const trails = []; if (r.ref && r.ref.length > 1) trails.push({ pts: r.ref, color: 'rgba(120,120,135,.7)', dash: [10, 8], w: 4 });
+      if (r.trail.length > 1) trails.push({ pts: r.trail, color: 'rgba(47,128,237,.9)', w: 5 });
+      map.set({ me: p, stops: [{ lat: r.stop.lat, lon: r.stop.lon, label: r.stop.name, main: true }], trails, line: r.stage < 3 ? r.stop : null });
+      if (!fitted) { fitted = true; if (p) map.fit([p, r.stop], 17); else map.fit([r.stop], 15); }
+    };
+    ov._paint = paint; ov._map = map; this.subs.add(paint); paint();
+    if (r0.needTap) { r0.needTap = false; this.emit(); }
+  },
+  hide() { const ov = $('.busrun'); if (!ov) return; this.subs.delete(ov._paint); ov._map.destroy(); ov.remove(); this.paintBar(); },
+
+  /* ---- big letters to show the driver ---- */
+  driver(t) {
+    const stop = t && t.stop ? t.stop.name : '';
+    const go = s => { const el = h('button', { class: 'bdriver', 'aria-label': 'Close', onclick: () => el.remove() }, h('div', { class: 'q' }, 'Hi! 👋 Could you please tell me when we get to'), h('div', { class: 's' }, s), h('div', { class: 'k' }, 'Thank you! 🙏'), t && t.bus ? h('small', null, 'Bus ' + t.bus) : null, h('small', null, 'Tap anywhere to close')); document.body.append(el); };
+    if (stop) go(stop); else UI.prompt('Which stop?', { placeholder: 'Main St & 5th Ave', ok: 'Show' }).then(s => { if (s && s.trim()) go(s.trim()); });
+  },
+
+  /* ---- plan a trip ---- */
+  plan(t0) {
+    const t = t0 ? JSON.parse(JSON.stringify(t0)) : { id: uid(), name: '', bus: '', on: '', stop: null, warn: 700, at: '', notes: '' };
+    const nameIn = h('input', { type: 'text', value: t.name, placeholder: 'Like “To school” or “To the mall”' });
+    const busIn = h('input', { type: 'text', value: t.bus, placeholder: 'Like 25 or 99B', autocomplete: 'off' });
+    const onIn = h('input', { type: 'text', value: t.on, placeholder: 'Like “Oak St & 3rd”', autocomplete: 'off' });
+    const atIn = h('input', { type: 'time', value: t.at || '' });
+    const notes = h('textarea', { placeholder: 'Times, fare, which side to sit, the way back…', style: { minHeight: '80px' } }); notes.value = t.notes || '';
+    const stopB = h('button', { class: 'btn wide', style: { justifyContent: 'flex-start', minHeight: '54px' } });
+    const paintStop = () => { stopB.innerHTML = ''; stopB.append(t.stop ? '🚏 ' + t.stop.name + '  ·  change' : '🗺️ Choose your stop on the map'); stopB.classList.toggle('pri', !t.stop); };
+    stopB.onclick = () => this.pick(t.stop, s => { t.stop = s; paintStop(); }); paintStop();
+    const body = h('div', { class: 'stack' },
+      h('label', { class: 'f' }, h('span', null, 'Where do you get off? (needed)'), stopB),
+      h('label', { class: 'f' }, h('span', null, 'Bus number'), busIn),
+      h('label', { class: 'f' }, h('span', null, 'Where you get on'), onIn),
+      h('div', { class: 'f' }, h('span', null, 'Warn me'), UI.seg([[400, '~1 stop before'], [700, '~2 stops'], [1200, '~3 stops']], t.warn, v => { t.warn = v; })),
+      h('label', { class: 'f' }, h('span', null, 'Also ring at this time (backup, optional)'), atIn),
+      h('label', { class: 'f' }, h('span', null, 'Trip name'), nameIn),
+      h('label', { class: 'f' }, h('span', null, 'Notes'), notes));
+    UI.sheet({ title: t0 ? 'Edit trip' : '🚌 Plan a trip', body, actions: [{ label: 'Cancel' }, { label: 'Save trip', cls: 'pri', onClick: c => {
+      if (!t.stop) { UI.toast('Choose where you get off first'); return; }
+      Object.assign(t, { name: nameIn.value.trim() || 'To ' + t.stop.name, bus: busIn.value.trim().slice(0, 12), on: onIn.value.trim(), at: atIn.value || '', notes: notes.value.trim() });
+      const l = this.trips(), i = l.findIndex(x => x.id === t.id); if (i >= 0) l[i] = t; else l.unshift(t); this.setTrips(l); c(); UI.toast('🚌 Trip saved');
+    } }] });
+  },
+  // full-screen map to pick the stop: search (needs internet), tap the map, or use where you are
+  pick(cur, done) {
+    let cand = cur ? Object.assign({}, cur) : null, revN = 0;
+    const map = BusMap({ onTap: (la, lo) => choose({ lat: la, lon: lo, name: '' }, true), zoom: 3 });
+    const nameIn = h('input', { type: 'text', placeholder: 'Stop name', value: cand ? cand.name : '', 'aria-label': 'Stop name' });
+    const q = h('input', { type: 'search', placeholder: 'Search a stop, street or place', enterkeyhint: 'search', 'aria-label': 'Search' });
+    const res = h('div', { class: 'list res', hidden: true }), hint = h('div', { class: 'tiny muted' }, 'Tap the map right on your stop. Pinch or use + to zoom in.');
+    const close = () => { map.destroy(); el.remove(); };
+    function choose(c, rev) {
+      cand = c; map.set({ stops: [{ lat: c.lat, lon: c.lon, label: c.name || 'Here', main: true }] }); nameIn.value = c.name || '';
+      if (rev && !c.name && navigator.onLine) { const my = ++revN;
+        fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=' + c.lat.toFixed(5) + '&lon=' + c.lon.toFixed(5)).then(r => r.json()).then(j => {
+          if (my !== revN || nameIn.value) return; const a = j.address || {}, n = j.name || [a.road, a.neighbourhood || a.suburb].filter(Boolean).join(', ') || (j.display_name || '').split(',')[0];
+          if (n) { nameIn.value = n; cand.name = ''; map.set({ stops: [{ lat: c.lat, lon: c.lon, label: n, main: true }] }); } }).catch(() => { });
+      }
+    }
+    async function search() {
+      const s = q.value.trim(); if (!s) return; q.blur();
+      if (!navigator.onLine) { UI.toast('Searching needs internet. Tap the map or use “I’m here now”.', 4000); return; }
+      res.hidden = false; res.innerHTML = ''; res.append(h('div', { class: 'li' }, 'Searching…'));
+      const near = Bus.pos || (map.V.z >= 9 ? map.view : null);
+      let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q=' + encodeURIComponent(s);
+      if (near) url += '&viewbox=' + [near.lon - 0.4, near.lat + 0.3, near.lon + 0.4, near.lat - 0.3].map(x => x.toFixed(1)).join(',');
+      try {
+        const j = await (await fetch(url)).json(); res.innerHTML = '';
+        if (!j.length) res.append(h('div', { class: 'li' }, 'Nothing found. Try the street names, like “Main St and 5th”.'));
+        for (const it of j) {
+          const la = +it.lat, lo = +it.lon, nm = it.name || it.display_name.split(',')[0], rest = it.display_name.split(',').slice(1, 4).join(',').trim();
+          res.append(h('button', { class: 'li', onclick: () => { res.hidden = true; choose({ lat: la, lon: lo, name: nm }); map.center(la, lo, 17); } }, h('span', { class: 'ic' }, it.type === 'bus_stop' || it.type === 'platform' ? '🚏' : '📍'), h('span', { class: 't' }, h('b', null, nm), h('small', null, (near ? fmtKm(haversine(near.lat, near.lon, la, lo)) + ' · ' : '') + rest))));
+        }
+      } catch (e) { res.innerHTML = ''; res.append(h('div', { class: 'li' }, 'Could not search right now. Tap the map instead.')); }
+    }
+    q.addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+    const hereB = h('button', { class: 'btn sm', onclick: async () => { hereB.disabled = true; try { const c = await geoHere(); choose({ lat: c.latitude, lon: c.longitude, name: '' }, true); map.center(c.latitude, c.longitude, 17); } catch (e) { UI.toast(e.message, 4000); } hereB.disabled = false; } }, '📍 I’m here now');
+    const hm = GoHome.get(), homeB = hm && hm.lat != null ? h('button', { class: 'btn sm', onclick: () => { choose({ lat: hm.lat, lon: hm.lon, name: 'Home' }); map.center(hm.lat, hm.lon, 16); } }, '🏠 Home') : null;
+    const el = h('div', { class: 'buspick', role: 'dialog', 'aria-label': 'Choose your stop' },
+      h('div', { class: 'bhead' }, h('b', null, '🚏 Where do you get off?'), h('button', { class: 'btn sm', onclick: close }, 'Cancel')),
+      h('div', { class: 'row nw' }, q, h('button', { class: 'btn pri sm', onclick: search }, 'Search')), res, map.el, hint,
+      h('div', { class: 'row nw' }, hereB, homeB),
+      h('div', { class: 'row nw' }, nameIn, h('button', { class: 'btn pri', onclick: () => { if (!cand) return UI.toast('Search, or tap the map on your stop'); done({ lat: +cand.lat.toFixed(6), lon: +cand.lon.toFixed(6), name: nameIn.value.trim() || cand.name || 'My stop' }); close(); } }, 'Use this stop')));
+    document.body.append(el); if (Bus.pos) map.set({ me: Bus.pos });
+    if (cand) { choose(cand); map.center(cand.lat, cand.lon, 16); }
+    else if (Bus.pos) map.center(Bus.pos.lat, Bus.pos.lon, 15);
+    else if (hm && hm.lat != null) map.center(hm.lat, hm.lon, 13);
+    else geoHere().then(c => { if (!cand && el.isConnected) map.center(c.latitude, c.longitude, 15); }).catch(() => { });
+  },
+  // ride back the way you came: the stop is the spot where you started last time
+  back(t) {
+    if (!t.start) return UI.toast('Ride there first — I’ll remember where you got on.', 3500);
+    const l = this.trips(); let b = l.find(x => x.backOf === t.id);
+    const stop = { lat: t.start.lat, lon: t.start.lon, name: t.on || 'Where I got on' };
+    if (!b) { b = { id: uid(), backOf: t.id, name: 'Back from ' + t.stop.name, bus: t.bus, on: t.stop.name, stop, warn: t.warn, at: '', notes: '' }; l.push(b); } else b.stop = stop;
+    b.trail = (t.trail || []).slice().reverse(); this.setTrips(l); this.start(b);
+  },
+  homeTrip() {
+    const hm = GoHome.get(); if (!hm || hm.lat == null) return null;
+    return { id: 'home', name: 'Home', bus: '', stop: { lat: hm.lat, lon: hm.lon, name: 'Home' }, warn: 700 };
+  },
+};
+
+Apps.reg({
+  id: 'bus', name: 'Bus Trip', icon: '🚌', color: 'linear-gradient(135deg,#F7971E,#FFD200)', group: 'day', keys: 'bus stop alarm trip transit ride travel gps no data offline get off wake me driver route', blurb: 'Beeps before your stop — no data needed',
+  mount(v, ctx) {
+    Bus.look(1); BusTiles.count();
+    const runBox = h('div'), list = h('div'), checks = h('div', { class: 'list' }), help = h('div', { class: 'list' }), mapInfo = h('div', { class: 'tiny muted mt' });
+    const map = BusMap({ zoom: 3 }); let fitted = false;
+    const funIds = ['games', 'comics', 'music', 'chess', 'cfop', 'cards', 'bible', 'learn', 'dict', 'wiki', 'videos'].filter(id => Apps.byId[id]);
+    v.append(
+      h('div', { class: 'card bintro' }, h('b', null, '🚌 No data? No problem.'), 'Your phone’s GPS works without internet. Start a trip and I’ll beep, talk and flash before your stop. Keep Super One open — you can play games in it while you ride.'),
+      runBox,
+      h('div', { class: 'sec' }, 'My trips'), list,
+      h('button', { class: 'btn pri wide mt', style: { minHeight: '54px', fontSize: '18px' }, onclick: () => Bus.plan() }, '＋ Plan a trip'),
+      h('div', { class: 'sec' }, 'Map'), map.el, mapInfo,
+      h('div', { class: 'sec' }, 'Ready for the ride?'), checks,
+      h('div', { class: 'sec' }, 'Help'), help,
+      h('div', { class: 'sec' }, 'Things to do on the bus (no internet)'),
+      h('div', { class: 'bfun' }, funIds.map(id => h('button', { class: 'chip', onclick: () => Shell.go(id) }, Apps.byId[id].icon + ' ' + Apps.byId[id].name))),
+      h('div', { class: 'card small mt' }, h('b', null, '💡 Tips'), h('ul', { style: { margin: '6px 0 0', paddingLeft: '20px' } },
+        h('li', null, 'Tonight, with Wi-Fi: plan your trip and look along your bus route on the map. Everything you look at is saved for tomorrow.'),
+        h('li', null, 'Open the trip before the bus leaves, so GPS has time to find you. A window seat helps.'),
+        h('li', null, 'Keep Super One open. If you switch to another app, iPhone pauses the alarm. The screen stays on by itself during a trip.'),
+        h('li', null, 'Volume up. Charge your phone tonight — GPS uses battery.'),
+        h('li', null, 'Calls and texts still work without data (if your plan has them).'))));
+    let sig = '';
+    const paint = () => {
+      const trips = Bus.trips(), r = Bus.run;
+      const stops = trips.map(t => ({ lat: t.stop.lat, lon: t.stop.lon, label: t.stop.name })), last = trips.find(t => t.trail && t.trail.length > 1);
+      map.set({ me: Bus.pos, stops, trails: last ? [{ pts: last.trail, color: 'rgba(79,70,229,.7)', w: 4 }] : [] });
+      if (!fitted && (stops.length || Bus.pos)) { fitted = true; map.fit([...stops, Bus.pos].filter(Boolean), 15); }
+      const s2 = JSON.stringify([trips, r && [r.id, r.stage, r.d == null ? -1 : Math.round(r.d / 100)], trips.map(t => { const d = Bus.dist(t); return d == null ? -1 : Math.round(d / 100); }), !!Bus.pos, Bus.err, navigator.onLine, Prefs.get('busPeople', []), Prefs.get('busSOS', ''), Prefs.get('busTested', 0), GoHome.isSet()]);
+      if (s2 === sig) return; sig = s2;
+      runBox.innerHTML = '';
+      if (r) runBox.append(h('button', { class: 'card mt', style: { width: '100%', textAlign: 'left', border: '2px solid #F7971E' }, onclick: () => Bus.show() }, h('b', null, '🚌 Trip on — ' + r.stop.name), h('div', { class: 'muted' }, r.d != null ? fmtKm(r.d / 1000) + ' to go · tap to open' : 'Finding GPS… tap to open')));
+      list.innerHTML = '';
+      if (!trips.length) list.append(UI.empty('🚏', 'No trips yet', 'Tap “Plan a trip” and pick the stop where you get off.'));
+      for (const t of trips) {
+        const d = Bus.dist(t), on = r && r.id === t.id;
+        const more = () => UI.menu(t.name, [
+          { icon: '✏️', label: 'Edit', run: () => Bus.plan(t) },
+          { icon: '🗺️', label: 'Show on the map', sub: 'Looking at it with internet saves it for later', run: () => { map.set({ follow: false }); map.center(t.stop.lat, t.stop.lon, 16); map.el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
+          { icon: '🗣️', label: 'Ask the driver card', run: () => Bus.driver(t) },
+          t.start ? { icon: '🔁', label: 'Ride back', sub: 'Warns you before ' + (t.on || 'where you got on'), run: () => Bus.back(t) } : null,
+          { icon: '🗑️', label: 'Delete trip', danger: true, run: async () => { if (await UI.ask('Delete “' + t.name + '”?', { ok: 'Delete', danger: true })) Bus.setTrips(Bus.trips().filter(x => x.id !== t.id)); } }]);
+        list.append(h('div', { class: 'card btrip' },
+          h('div', { class: 'tr1' }, h('div', { class: 'bnum' }, t.bus || '🚌'), h('div', { class: 'tt' }, h('b', null, t.name), h('small', null, '🚏 Get off: ' + t.stop.name), h('small', null, [t.on ? 'Get on: ' + t.on : '', d != null ? fmtKm(d / 1000) + ' from you' : '', t.last ? 'last ride ' + t.last.mins + ' min' : ''].filter(Boolean).join(' · ')))),
+          t.notes ? h('div', { class: 'bnote' }, t.notes) : null,
+          h('div', { class: 'tr2' },
+            h('button', { class: 'btn ' + (on ? 'good' : 'pri'), onclick: () => on ? Bus.show() : Bus.start(t) }, on ? '🚌 Trip on — open' : '▶ Start trip'),
+            t.start && !t.backOf ? h('button', { class: 'btn', onclick: () => Bus.back(t) }, '🔁 Ride back') : null,
+            h('button', { class: 'btn more', 'aria-label': 'More', onclick: more }, '⋯'))));
+      }
+      const ht = Bus.homeTrip();
+      if (ht && !(r && r.id === 'home')) list.append(h('button', { class: 'btn wide mt', onclick: () => Bus.start(ht) }, '🏠 Bus home — warn me before my home'));
+      mapInfo.textContent = '🗺️ ' + (BusTiles.saved || 0) + ' map pieces saved on this phone. ' + (navigator.onLine ? 'Anything you look at now stays saved for when you have no internet.' : 'No internet now — saved pieces still show.');
+      paintChecks(); paintHelp();
+    };
+    let chkN = 0;
+    async function paintChecks() {
+      const my = ++chkN, trips = Bus.trips();
+      let geo = Bus.pos ? 'granted' : Bus.err === 'denied' ? 'denied' : 'prompt'; try { if (!Bus.pos && navigator.permissions) geo = (await navigator.permissions.query({ name: 'geolocation' })).state; } catch (e) { }
+      let mapOK = false; for (const t of trips) if (await BusTiles.has(16, t.stop.lat, t.stop.lon) || await BusTiles.has(15, t.stop.lat, t.stop.lon)) { mapOK = true; break; }
+      if (my !== chkN) return;
+      const off = Offline.supported() && Offline.state.core, people = Prefs.get('busPeople', []);
+      const row = (ok, title, sub, fix) => h('button', { class: 'li', onclick: fix || null }, h('span', { class: 'ic' }, ok ? '✅' : '⬜'), h('span', { class: 't' }, h('b', null, title), h('small', null, sub)), fix && !ok ? h('span', { class: 'chev' }, '›') : null);
+      checks.innerHTML = '';
+      checks.append(
+        row(off, 'Super One works offline', off ? 'Saved on this phone' : 'Open Super One with Wi-Fi from your Home Screen once', () => Shell.settings()),
+        row(geo === 'granted', 'Location is allowed', geo === 'granted' ? (Bus.pos ? 'GPS found you (±' + Math.round(Bus.pos.acc) + ' m)' : 'Allowed') : geo === 'denied' ? 'Turned off — Settings → Privacy → Location Services → Safari Websites' : 'Tap to allow', () => geoHere().then(c => Bus.onPos({ lat: c.latitude, lon: c.longitude, acc: c.accuracy || 50, t: Date.now() })).catch(e => UI.toast(e.message, 4500))),
+        row(trips.length > 0, 'Trip planned', trips.length ? trips.length + ' saved' : 'Tap to plan where you get off', () => trips.length ? null : Bus.plan()),
+        row(mapOK, 'Map saved around your stop', mapOK ? 'You can see it with no internet' : trips.length ? (navigator.onLine ? 'Tap to look at your stop (that saves it)' : 'Needs internet once') : 'Plan a trip first', () => { const t = trips[0]; if (!t) return Bus.plan(); map.set({ follow: false }); map.center(t.stop.lat, t.stop.lon, 16); map.el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => map.center(t.stop.lat, t.stop.lon, 15), 1800); setTimeout(() => { map.center(t.stop.lat, t.stop.lon, 14); paintChecks(); }, 3600); setTimeout(paintChecks, 6000); }),
+        row(!!Prefs.get('busTested', 0), 'Alarm sound tested', Prefs.get('busTested', 0) ? 'Tap to hear it again' : 'Tap to hear it — turn the volume up', () => Bus.testSound()),
+        row(people.length > 0, 'Someone to call', people.length ? people.map(p => p.name).join(', ') : 'Optional — add a number for help', () => editPeople()));
+    }
+    function paintHelp() {
+      const people = Prefs.get('busPeople', []), sos = Prefs.get('busSOS', '911'), li = (ic, b, s, f) => h('button', { class: 'li', onclick: f }, h('span', { class: 'ic' }, ic), h('span', { class: 't' }, h('b', null, b), s ? h('small', null, s) : null), h('span', { class: 'chev' }, '›'));
+      help.innerHTML = '';
+      help.append(li('🗣️', 'Ask the driver', 'Big letters: “Please tell me when we get to…”', () => { const t = Bus.run || Bus.trips()[0]; Bus.driver(t || null); }));
+      for (const p of people) help.append(li('📞', 'Call ' + p.name, p.tel + ' · works without data', () => { location.href = 'tel:' + p.tel.replace(/[^\d+]/g, ''); }), li('💬', 'Text ' + p.name, 'Regular text message, no data needed', () => { location.href = 'sms:' + p.tel.replace(/[^\d+]/g, ''); }));
+      help.append(li('🏠', 'Take me home', GoHome.isSet() ? 'Arrow + distance home, even offline' : 'Set your home first', () => GoHome.go()),
+        li('🚨', 'Emergency: ' + sos, 'Only for real emergencies', async () => { if (await UI.ask('Call ' + sos + ' now?', { ok: 'Call ' + sos, danger: true })) location.href = 'tel:' + sos; }),
+        li('✏️', 'Edit people to call', null, () => editPeople()));
+    }
+    function editPeople() {
+      const ppl = Prefs.get('busPeople', []), rows = [0, 1, 2].map(i => [h('input', { type: 'text', placeholder: 'Name (like Mom)', value: (ppl[i] || {}).name || '' }), h('input', { type: 'tel', placeholder: 'Phone number', value: (ppl[i] || {}).tel || '' })]);
+      const sos = h('input', { type: 'tel', value: Prefs.get('busSOS', '911') });
+      UI.sheet({ title: '📞 People to call', body: h('div', { class: 'stack' }, h('p', { class: 'tiny muted' }, 'Kept only on this phone. Calls and texts work without data.'), ...rows.map(([a, b]) => h('div', { class: 'row nw' }, a, b)), h('label', { class: 'f' }, h('span', null, 'Emergency number'), sos)),
+        actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'pri', onClick: c => { Prefs.set('busPeople', rows.map(([a, b]) => ({ name: a.value.trim(), tel: b.value.trim() })).filter(p => p.name && p.tel)); Prefs.set('busSOS', sos.value.trim() || '911'); c(); paint(); } }] });
+    }
+    Bus.subs.add(paint); paint();
+    const iv = setInterval(() => { BusTiles.count().then(() => { mapInfo.textContent = mapInfo.textContent.replace(/^🗺️ \d+/, '🗺️ ' + BusTiles.saved); }); }, 4000);
+    if (Bus.run && !Bus.run.needTap) setTimeout(() => Bus.show(), 60);
+    return () => { Bus.subs.delete(paint); clearInterval(iv); map.destroy(); Bus.look(-1); };
+  },
+});
+setTimeout(() => Bus.resume(), 400);
 
 /* ---- 99-boot.js ---- */
 /* ===== start ===== */
