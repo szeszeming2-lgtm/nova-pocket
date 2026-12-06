@@ -1,4 +1,4 @@
-window.NP_VERSION='97e8999a00';
+window.NP_VERSION='ce12246f23';
 /* ---- 00-core.js ---- */
 'use strict';
 /* ===== Super One core: helpers, storage, dialogs, files, sound ===== */
@@ -7883,6 +7883,47 @@ Apps.reg({
   },
 });
 setTimeout(() => Bus.resume(), 400);
+
+/* ---- 50-hopspot.js ---- */
+/* ===== Hopspot: find free Wi-Fi with no data. It is its own app (../hopspot), copied into apps/hopspot/ by
+   tools/prep_hopspot.py and saved with Super One's core files, so it opens offline in a full-screen frame. ===== */
+addCSS(`
+.hsframe{position:fixed;inset:0;z-index:47;background:#090E1C}
+.hsframe iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#090E1C}
+`);
+if (typeof ICON_PATHS !== 'undefined') ICON_PATHS.hopspot = '<path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5 12a10.5 10.5 0 0 1 14 0"/><path d="M8.5 15.5a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.4"/>';
+
+const HopspotFrame = {
+  el: null,
+  open(page) {
+    if (this.el) return this.el;
+    const fr = h('iframe', { src: 'apps/hopspot/index.html#' + (page || 'home'), title: 'Hopspot', allow: 'geolocation; clipboard-write; fullscreen' });
+    this.el = h('div', { class: 'hsframe', role: 'dialog', 'aria-label': 'Hopspot' }, fr);
+    document.body.append(this.el);
+    setTimeout(() => { try { fr.focus(); } catch (e) { } }, 300);
+    return this.el;
+  },
+  close(goHome = true) {
+    if (!this.el) return;
+    this.el.remove(); this.el = null;
+    if (goHome && Shell.cur && Shell.cur.id === 'hopspot') Shell.go('');
+  },
+};
+// Hopspot's ‹ button (or Esc) asks Super One to close it
+addEventListener('message', e => { if (e.origin === location.origin && e.data === 'hopspot-close') HopspotFrame.close(); });
+
+Apps.reg({
+  id: 'hopspot', name: 'Hopspot', icon: '📶', color: 'linear-gradient(135deg,#12B886,#1B2F6B)', group: 'tools',
+  keys: 'wifi wi-fi free internet hotspot no data sim esim firsty online offline library cafe password speed test messages sms',
+  blurb: 'Free Wi-Fi near you — no data needed',
+  mount(v, ctx) {
+    v.append(
+      h('div', { class: 'card' }, h('b', null, '📶 Hopspot'), ' finds free Wi-Fi near you (even with no data), rings when you get internet, and keeps your messages ready to send.'),
+      h('button', { class: 'btn pri wide mt', style: { minHeight: '54px', fontSize: '18px' }, onclick: () => HopspotFrame.open(ctx.param) }, '📶 Open Hopspot'));
+    HopspotFrame.open(ctx.param);
+    return () => HopspotFrame.close(false);
+  },
+});
 
 /* ---- 99-boot.js ---- */
 /* ===== start ===== */
